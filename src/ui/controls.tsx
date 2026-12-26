@@ -62,9 +62,11 @@ export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
   ref?: Ref<HTMLInputElement>;
 }
 
-function InputBase({ size = "middle", prefix, suffix, addonBefore, addonAfter, allowClear, showCount, status, variant, onPressEnter, onClear, className, style, value, onKeyDown, ref, ...rest }: InputProps) {
+// Form fields pass value even when cleared. Only an omitted prop enables local state.
+function InputBase(props: InputProps) {
+  const { size = "middle", prefix, suffix, addonBefore, addonAfter, allowClear, showCount, status, variant, onPressEnter, onClear, className, style, value, onKeyDown, ref, ...rest } = props;
   const inner = useRef<HTMLInputElement | null>(null);
-  const controlled = "value" in rest || value !== undefined;
+  const controlled = "value" in props;
   const [len, setLen] = useState(String(value ?? rest.defaultValue ?? "").length);
   const shownLen = controlled ? String(value ?? "").length : len;
   const invalid = status === "error" || rest["aria-invalid"] === true || rest["aria-invalid"] === "true";
@@ -90,8 +92,9 @@ function InputBase({ size = "middle", prefix, suffix, addonBefore, addonAfter, a
 }
 
 export interface TextAreaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> { showCount?: boolean; autoSize?: boolean | { minRows?: number; maxRows?: number }; status?: "error" | "warning" | ""; ref?: Ref<HTMLTextAreaElement> }
-function TextArea({ showCount, autoSize, status, className, style, value, rows = 4, ref, ...rest }: TextAreaProps) {
-  const controlled = "value" in rest || value !== undefined;
+function TextArea(props: TextAreaProps) {
+  const { showCount, autoSize, status, className, style, value, rows = 4, ref, ...rest } = props;
+  const controlled = "value" in props;
   const [len, setLen] = useState(String(value ?? rest.defaultValue ?? "").length);
   const shownLen = controlled ? String(value ?? "").length : len;
   const invalid = status === "error" || rest["aria-invalid"] === true || rest["aria-invalid"] === "true";
@@ -144,8 +147,9 @@ export interface InputNumberProps extends Omit<InputProps, "value" | "defaultVal
 
 const fmt = (n: number | null | undefined, precision?: number) => (n === null || n === undefined || Number.isNaN(n) ? "" : precision !== undefined ? n.toFixed(precision) : String(n));
 
-export function InputNumber({ value, defaultValue, onChange, min, max, step = 1, precision, onBlur, className, style, ...rest }: InputNumberProps) {
-  const controlled = value !== undefined;
+export function InputNumber(props: InputNumberProps) {
+  const { value, defaultValue, onChange, min, max, step = 1, precision, onBlur, className, style, ...rest } = props;
+  const controlled = "value" in props;
   const [text, setText] = useState(() => fmt(controlled ? value : defaultValue, precision));
   const lastEmitted = useRef<number | null | undefined>(controlled ? value : defaultValue);
   // Follow outside changes (form reset, setFieldsValue) without clobbering what the user is typing.
@@ -167,9 +171,10 @@ export function InputNumber({ value, defaultValue, onChange, min, max, step = 1,
 /* ================================================================ Switch */
 
 export interface SwitchProps { checked?: boolean; defaultChecked?: boolean; onChange?: (checked: boolean, e: MouseEvent<HTMLButtonElement>) => void; size?: "small" | "default"; disabled?: boolean; loading?: boolean; checkedChildren?: ReactNode; unCheckedChildren?: ReactNode; title?: string; id?: string; className?: string; "aria-label"?: string; "aria-invalid"?: boolean }
-export function Switch({ checked, defaultChecked, onChange, size = "default", disabled, loading, checkedChildren, unCheckedChildren, className, ...rest }: SwitchProps) {
+export function Switch(props: SwitchProps) {
+  const { checked, defaultChecked, onChange, size = "default", disabled, loading, checkedChildren, unCheckedChildren, className, ...rest } = props;
   const [own, setOwn] = useState(!!defaultChecked);
-  const on = checked ?? own;
+  const on = "checked" in props ? !!checked : own;
   return (
     <button type="button" role="switch" aria-checked={on} disabled={disabled || loading} className={cx("ui-switch", on && "is-on", size === "small" && "ui-switch-small", loading && "is-loading", className)}
       onClick={(e) => { setOwn(!on); onChange?.(!on, e); }} {...rest}>
@@ -185,11 +190,12 @@ interface CheckboxGroupCtx { value: any[]; toggle: (v: any) => void; disabled?: 
 const CheckboxGroupContext = createContext<CheckboxGroupCtx | null>(null);
 
 export interface CheckboxProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "value"> { value?: any; indeterminate?: boolean; children?: ReactNode }
-function CheckboxBase({ value, indeterminate, children, className, style, checked, onChange, disabled, ...rest }: CheckboxProps) {
+function CheckboxBase(props: CheckboxProps) {
+  const { value, indeterminate, children, className, style, checked, onChange, disabled, ...rest } = props;
   const group = useContext(CheckboxGroupContext);
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => { if (ref.current) ref.current.indeterminate = !!indeterminate; }, [indeterminate]);
-  const isChecked = group ? group.value.includes(value) : checked;
+  const isChecked = group ? group.value.includes(value) : "checked" in props ? !!checked : undefined;
   return (
     <label className={cx("ui-check", (disabled || group?.disabled) && "is-disabled", className)} style={style}>
       <input ref={ref} type="checkbox" value={value === undefined || value === null ? undefined : String(value)} checked={isChecked} disabled={disabled || group?.disabled} onChange={(e) => { if (group) group.toggle(value); onChange?.(e); }} {...rest} />
@@ -202,9 +208,10 @@ function CheckboxBase({ value, indeterminate, children, className, style, checke
 type Opt = string | number | { label: ReactNode; value: any; disabled?: boolean };
 const normOpt = (o: Opt) => (typeof o === "object" ? o : { label: String(o), value: o, disabled: false });
 
-function CheckboxGroup({ options, value, defaultValue, onChange, disabled, className, style, children }: { options?: Opt[]; value?: any[]; defaultValue?: any[]; onChange?: (v: any[]) => void; disabled?: boolean; className?: string; style?: CSSProperties; children?: ReactNode; id?: string }) {
+function CheckboxGroup(props: { options?: Opt[]; value?: any[]; defaultValue?: any[]; onChange?: (v: any[]) => void; disabled?: boolean; className?: string; style?: CSSProperties; children?: ReactNode; id?: string }) {
+  const { options, value, defaultValue, onChange, disabled, className, style, children } = props;
   const [own, setOwn] = useState<any[]>(defaultValue ?? []);
-  const cur = value ?? own;
+  const cur = "value" in props ? value ?? [] : own;
   const toggle = (v: any) => { const next = cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v]; setOwn(next); onChange?.(next); };
   return (
     <CheckboxGroupContext.Provider value={{ value: cur, toggle, disabled }}>
@@ -237,10 +244,11 @@ function RadioBase({ value, children, disabled, className, style }: { value?: an
   );
 }
 
-function RadioGroup({ options, value, defaultValue, onChange, disabled, optionType, buttonStyle, className, style, children, id }: { options?: Opt[]; value?: any; defaultValue?: any; onChange?: (e: RadioChangeEvent) => void; disabled?: boolean; optionType?: "default" | "button"; buttonStyle?: "outline" | "solid"; className?: string; style?: CSSProperties; children?: ReactNode; id?: string; size?: Size }) {
+function RadioGroup(props: { options?: Opt[]; value?: any; defaultValue?: any; onChange?: (e: RadioChangeEvent) => void; disabled?: boolean; optionType?: "default" | "button"; buttonStyle?: "outline" | "solid"; className?: string; style?: CSSProperties; children?: ReactNode; id?: string; size?: Size }) {
+  const { options, value, defaultValue, onChange, disabled, optionType, buttonStyle, className, style, children, id } = props;
   const name = useId();
   const [own, setOwn] = useState(defaultValue);
-  const cur = value !== undefined ? value : own;
+  const cur = "value" in props ? value : own;
   const button = optionType === "button" || Children.toArray(children).some((c) => isValidElement(c) && (c.type as unknown) === RadioButton);
   return (
     <RadioContext.Provider value={{ name, value: cur, disabled, button, select: (v) => { setOwn(v); onChange?.({ target: { value: v, checked: true } }); } }}>
@@ -259,9 +267,10 @@ Radio.Button = RadioButton;
 /* ================================================================ Segmented */
 
 export type SegmentedOption = string | number | { label: ReactNode; value: any; icon?: ReactNode; disabled?: boolean; title?: string };
-export function Segmented<V = any>({ options, value, defaultValue, onChange, size = "middle", block, className, style, disabled }: { options: SegmentedOption[]; value?: V; defaultValue?: V; onChange?: (v: V) => void; size?: Size; block?: boolean; className?: string; style?: CSSProperties; disabled?: boolean; id?: string }) {
+export function Segmented<V = any>(props: { options: SegmentedOption[]; value?: V; defaultValue?: V; onChange?: (v: V) => void; size?: Size; block?: boolean; className?: string; style?: CSSProperties; disabled?: boolean; id?: string }) {
+  const { options, value, defaultValue, onChange, size = "middle", block, className, style, disabled } = props;
   const [own, setOwn] = useState(defaultValue ?? (normOpt(options[0] as Opt)?.value as V));
-  const cur = value !== undefined ? value : own;
+  const cur = "value" in props ? value : own;
   const ref = useRef<HTMLDivElement>(null);
   const opts = options.map((o) => (typeof o === "object" ? o : { label: String(o), value: o, icon: undefined, disabled: false, title: undefined }));
   const pick = (v: any) => { setOwn(v); onChange?.(v); };
@@ -315,6 +324,8 @@ export interface SelectProps {
   onBlur?: () => void;
   "aria-label"?: string;
   "aria-invalid"?: boolean;
+  "aria-required"?: boolean;
+  "aria-describedby"?: string;
 }
 
 const textOf = (n: ReactNode): string => {
@@ -327,13 +338,14 @@ const textOf = (n: ReactNode): string => {
 
 const isGroup = (o: SelectOption | SelectGroup): o is SelectGroup => Array.isArray((o as SelectGroup).options);
 
-export function Select({ options: rawOptions = [], value, defaultValue, onChange, mode, showSearch, allowClear, loading, disabled, placeholder, optionFilterProp, filterOption, onSearch, maxCount, tokenSeparators, notFoundContent, popupMatchSelectWidth = true, size = "middle", status, className, style, id, onBlur, ...aria }: SelectProps) {
+export function Select(props: SelectProps) {
+  const { options: rawOptions = [], value, defaultValue, onChange, mode, showSearch, allowClear, loading, disabled, placeholder, optionFilterProp, filterOption, onSearch, maxCount, tokenSeparators, notFoundContent, popupMatchSelectWidth = true, size = "middle", status, className, style, id, onBlur, ...aria } = props;
   // Grouped options are flattened; each option remembers its group so the list can show headings.
   const options = useMemo(() => rawOptions.flatMap((o) => (isGroup(o) ? o.options.map((x) => ({ ...x, __group: o.label })) : [o as SelectOption])), [rawOptions]);
   const multi = mode === "multiple" || mode === "tags";
   const searchable = showSearch || multi || !!onSearch;
   const [own, setOwn] = useState<any>(defaultValue ?? (multi ? [] : undefined));
-  const cur = value !== undefined ? value : own;
+  const cur = "value" in props ? value : own;
   const selected: any[] = multi ? (Array.isArray(cur) ? cur : cur == null ? [] : [cur]) : [];
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -420,6 +432,9 @@ export function Select({ options: rawOptions = [], value, defaultValue, onChange
     <Popover.Root open={open && !disabled} onOpenChange={(o) => { setOpen(o); if (!o) { setQuery(""); onBlur?.(); } }}>
       <Popover.Anchor asChild>
         <div ref={anchorRef} id={searchable ? undefined : id} className={cx("ui-select", multi && "ui-select-multi", size !== "middle" && `ui-select-${size}`, open && "is-open", disabled && "is-disabled", invalid && "is-invalid", className)} style={style}
+          aria-invalid={searchable ? undefined : invalid || undefined}
+          aria-describedby={searchable ? undefined : aria["aria-describedby"]}
+          aria-required={searchable ? undefined : aria["aria-required"]}
           role={searchable ? undefined : "combobox"} tabIndex={searchable || disabled ? undefined : 0} aria-expanded={searchable ? undefined : open} aria-controls={listId} aria-haspopup="listbox" aria-label={searchable ? undefined : aria["aria-label"]} aria-activedescendant={searchable ? undefined : activeId} aria-disabled={disabled || undefined}
           onKeyDown={searchable ? undefined : onKey}
           onMouseDown={(e) => { if (disabled) return; if ((e.target as HTMLElement).closest(".ui-select-chip-x, .ui-select-clear")) return; if (e.target !== inputRef.current) e.preventDefault(); setOpen(searchable ? true : !open); (searchable ? inputRef.current : anchorRef.current)?.focus(); }}>
@@ -430,6 +445,7 @@ export function Select({ options: rawOptions = [], value, defaultValue, onChange
             })}
             {searchable && (
               <input ref={inputRef} id={id} className="ui-select-search" value={query} onChange={onType} onKeyDown={onKey} disabled={disabled} autoComplete="off"
+                aria-describedby={aria["aria-describedby"]} aria-required={aria["aria-required"]}
                 role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list" aria-activedescendant={activeId} aria-label={aria["aria-label"]} aria-invalid={invalid || undefined}
                 style={!multi && single && !query ? { position: "absolute", opacity: 0 } : undefined} size={Math.max(1, query.length + 1)} />
             )}
@@ -523,10 +539,10 @@ export function AutoComplete({ options = [], ...props }: InputProps & { options?
 
 export interface PaginationProps { current?: number; defaultCurrent?: number; total?: number; pageSize?: number; onChange?: (page: number, pageSize: number) => void; showSizeChanger?: boolean; pageSizeOptions?: number[]; hideOnSinglePage?: boolean; size?: "small" | "default"; className?: string; simple?: boolean; showTotal?: (total: number, range: [number, number]) => ReactNode }
 
-export function Pagination({ current, defaultCurrent = 1, total = 0, pageSize = 10, onChange, showSizeChanger, pageSizeOptions = [10, 20, 50, 100], hideOnSinglePage, size, className, showTotal }: PaginationProps) {
+export function Pagination({ current, defaultCurrent = 1, total = 0, pageSize, onChange, showSizeChanger, pageSizeOptions = [10, 20, 50, 100], hideOnSinglePage, size, className, showTotal }: PaginationProps) {
   const [own, setOwn] = useState(defaultCurrent);
-  const [ownSize, setOwnSize] = useState(pageSize);
-  const ps = showSizeChanger ? ownSize : pageSize;
+  const [ownSize, setOwnSize] = useState(10);
+  const ps = pageSize ?? ownSize;
   const pages = Math.max(1, Math.ceil(total / ps));
   const page = Math.min(current ?? own, pages);
   if (hideOnSinglePage && pages <= 1) return null;

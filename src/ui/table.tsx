@@ -1,6 +1,6 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any -- cell values come from arbitrary record fields (same contract as antd's Table). */
-import { Fragment, useMemo, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { FiChevronRight, FiLoader } from "react-icons/fi";
 import { Checkbox, Pagination, type PaginationProps } from "./controls";
 import { Empty } from "./display";
@@ -49,22 +49,26 @@ export interface TableProps<T> {
 const cell = (r: any, idx: ColumnType<any>["dataIndex"]) => (idx === undefined ? undefined : Array.isArray(idx) ? idx.reduce((o, k) => o?.[k], r) : r?.[idx as string | number]);
 
 export function Table<T extends object>({ dataSource = [], columns = [], rowKey = "key", pagination, loading, locale, scroll, size = "middle", onRow, rowClassName, rowSelection, expandable, summary, bordered, sticky, showHeader = true, className, style, caption, ...aria }: TableProps<T>) {
-  const [ownPage, setOwnPage] = useState(1);
+  const p = pagination === false ? null : pagination ?? {};
+  const [ownPage, setOwnPage] = useState(p?.defaultCurrent ?? 1);
+  const [ownSize, setOwnSize] = useState(10);
   const [open, setOpen] = useState<Set<Key>>(new Set());
   const cols = columns.filter((c) => !c.hidden);
   const keyOf = (r: T, i: number): Key => (typeof rowKey === "function" ? rowKey(r) : ((r as Record<string, unknown>)[rowKey] as Key) ?? i);
 
-  const p = pagination === false ? null : { pageSize: 10, ...pagination };
-  const page = p?.current ?? ownPage;
-  const pageSize = p?.pageSize ?? 10;
-  // Slice locally only when we hold more rows than a page (server-paged tables pass exactly one page).
-  const rows = useMemo(() => (p && dataSource.length > pageSize ? dataSource.slice((page - 1) * pageSize, page * pageSize) : dataSource), [dataSource, p, page, pageSize]);
   const total = p?.total ?? dataSource.length;
+  const pageSize = p?.pageSize ?? ownSize;
+  const page = Math.max(1, Math.min(p?.current ?? ownPage, Math.ceil(total / pageSize)));
+  // Server-paged data already contains only the requested page.
+  const local = p && dataSource.length > pageSize;
+  const offset = local ? (page - 1) * pageSize : 0;
+  const rows = local ? dataSource.slice(offset, offset + pageSize) : dataSource;
 
   const selected = new Set(rowSelection?.selectedRowKeys ?? []);
-  const selectable = rowSelection ? rows.filter((r) => !rowSelection.getCheckboxProps?.(r)?.disabled) : [];
-  const allOn = selectable.length > 0 && selectable.every((r, i) => selected.has(keyOf(r, i)));
-  const someOn = selectable.some((r, i) => selected.has(keyOf(r, i)));
+  const selectable = rowSelection ? rows.flatMap((r, i) =>
+    rowSelection.getCheckboxProps?.(r)?.disabled ? [] : [keyOf(r, offset + i)]) : [];
+  const allOn = selectable.length > 0 && selectable.every(k => selected.has(k));
+  const someOn = selectable.some(k => selected.has(k));
   const emitSel = (keys: Set<Key>) => rowSelection?.onChange?.([...keys], dataSource.filter((r, i) => keys.has(keyOf(r, i))));
   const colCount = cols.length + (rowSelection ? 1 : 0) + (expandable ? 1 : 0);
   const minWidth = scroll?.x === true ? "max-content" : scroll?.x;
@@ -78,7 +82,7 @@ export function Table<T extends object>({ dataSource = [], columns = [], rowKey 
             <thead>
               <tr>
                 {expandable && <th className="ui-table-narrow" aria-label="Expand" />}
-                {rowSelection && <th className="ui-table-narrow"><Checkbox checked={allOn} indeterminate={!allOn && someOn} aria-label="Select all rows" onChange={() => { const next = new Set(selected); selectable.forEach((r, i) => (allOn ? next.delete(keyOf(r, i)) : next.add(keyOf(r, i)))); emitSel(next); }} /></th>}
+                {rowSelection && <th className="ui-table-narrow"><Checkbox checked={allOn} indeterminate={!allOn && someOn} disabled={!selectable.length} aria-label="Select all rows" onChange={() => { const next = new Set(selected); selectable.forEach(k => allOn ? next.delete(k) : next.add(k)); emitSel(next); }} /></th>}
                 {cols.map((c, i) => <th key={String(c.key ?? c.dataIndex ?? i)} scope="col" style={{ width: c.width, minWidth: c.minWidth, textAlign: c.align }} className={cx(c.fixed && `is-fixed-${c.fixed === true ? "left" : c.fixed}`, c.responsive && "is-responsive", c.className)}>{c.title}</th>)}
               </tr>
             </thead>
@@ -87,7 +91,7 @@ export function Table<T extends object>({ dataSource = [], columns = [], rowKey 
             {!rows.length ? (
               <tr className="ui-table-empty-row"><td colSpan={colCount}>{loading ? <div className="ui-table-placeholder"><FiLoader className="ui-spin-icon" /> Loading…</div> : locale?.emptyText ?? <Empty />}</td></tr>
             ) : rows.map((r, i) => {
-              const k = keyOf(r, i);
+              const k = keyOf(r, offset + i);
               const rowProps = onRow?.(r, i) ?? {};
               const clickable = !!rowProps.onClick;
               const canExpand = expandable && (expandable.rowExpandable?.(r) ?? true);
@@ -114,8 +118,8 @@ export function Table<T extends object>({ dataSource = [], columns = [], rowKey 
         </table>
         {loading && rows.length > 0 && <div className="ui-table-loading" aria-hidden><FiLoader className="ui-spin-icon" /></div>}
       </div>
-      {p && !(p.hideOnSinglePage && total <= pageSize) && total > pageSize && (
-        <Pagination {...p} className="ui-table-pagination" current={page} total={total} pageSize={pageSize} onChange={(pg, ps) => { setOwnPage(pg); p.onChange?.(pg, ps); }} />
+      {p && !(p.hideOnSinglePage && total <= pageSize) && (total > pageSize || p.showSizeChanger) && (
+        <Pagination {...p} className="ui-table-pagination" current={page} total={total} pageSize={pageSize} onChange={(pg, ps) => { setOwnPage(pg); setOwnSize(ps); p.onChange?.(pg, ps); }} />
       )}
     </div>
   );

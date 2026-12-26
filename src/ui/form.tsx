@@ -21,7 +21,7 @@ const setIn = (obj: any, p: Path, v: any): any => {
 const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype;
 /** Deep merge of plain objects; arrays, dates and dayjs values are replaced, never merged. */
 const merge = (a: any, b: any): any => {
-  if (!isPlain(a) || !isPlain(b)) return b === undefined ? a : b;
+  if (!isPlain(a) || !isPlain(b)) return b;
   const out: Record<string, unknown> = { ...a };
   for (const k of Object.keys(b)) out[k] = merge(a[k], b[k]);
   return out;
@@ -64,7 +64,7 @@ async function runRules(rules: FormRule[], raw: any, label: ReactNode, form: For
       const t = rule.type;
       if (t === "email" && !(typeof value === "string" && EMAIL.test(value))) { fail("Enter a valid email address"); continue; }
       if (t === "url") { try { new URL(String(value)); } catch { fail("Enter a valid URL"); continue; } }
-      if ((t === "number" || t === "float") && (typeof value !== "number" || Number.isNaN(value))) { fail("Enter a number"); continue; }
+      if ((t === "number" || t === "float") && (typeof value !== "number" || !Number.isFinite(value))) { fail("Enter a number"); continue; }
       if (t === "integer" && !Number.isInteger(value)) { fail("Enter a whole number"); continue; }
       if (t === "array" && !Array.isArray(value)) { fail("Choose at least one"); continue; }
       if (t === "enum" && rule.enum && !rule.enum.includes(value)) { fail("Choose one of the options"); continue; }
@@ -88,7 +88,7 @@ async function runRules(rules: FormRule[], raw: any, label: ReactNode, form: For
 /* ---------------------------------------------------------------- store */
 
 export interface FieldData { name: NamePath; value?: any; errors?: ReactNode[] }
-export interface ValidateErrorEntity<T = any> { values: T; errorFields: { name: Path; errors: ReactNode[] }[] }
+export interface ValidateErrorEntity<T = any> { outOfDate?: boolean; values: T; errorFields: { name: Path; errors: ReactNode[] }[] }
 
 interface FieldMeta { path: Path; rules: () => FormRule[]; label: ReactNode; deps: Path[]; count: number; isList?: boolean }
 interface Callbacks { onFinish?: (values: any) => void; onFinishFailed?: (e: ValidateErrorEntity) => void; onValuesChange?: (changed: any, all: any) => void }
@@ -99,6 +99,7 @@ export class FormStore<T = any> {
   values: any = {};
   private initial: any = {};
   private errors = new Map<string, ReactNode[]>();
+  private validations = new WeakMap<FieldMeta, symbol>();
   private touched = new Set<string>();
   private fields = new Map<string, FieldMeta>();
   private listeners = new Set<() => void>();
@@ -138,19 +139,43 @@ export class FormStore<T = any> {
   isFieldsTouched = () => this.touched.size > 0;
   isFieldTouched = (name: NamePath) => this.touched.has(keyOf(toPath(name)));
 
-  setFieldValue = (name: NamePath, value: any) => { this.values = setIn(this.values, toPath(name), value); this.emit(); };
-  setFieldsValue = (values: any) => { this.values = merge(this.values, values); this.emit(); };
+  private replaceValues(next: any) {
+    for (const [key, field] of this.fields) {
+      if ([field.path, ...field.deps].some(path => !Object.is(getIn(this.values, path), getIn(next, path)))) {
+        this.validations.delete(field);
+        this.errors.delete(key);
+      }
+    }
+    this.values = next;
+  }
+
+  setFieldValue = (name: NamePath, value: any) => { this.replaceValues(setIn(this.values, toPath(name), value)); this.emit(); };
+  setFieldsValue = (values: any) => { this.replaceValues(merge(this.values, values ?? {})); this.emit(); };
   setFields = (list: FieldData[]) => {
     for (const f of list) {
       const p = toPath(f.name);
-      if ("value" in f) this.values = setIn(this.values, p, f.value);
+      if ("value" in f) this.replaceValues(setIn(this.values, p, f.value));
+      const field = this.fields.get(keyOf(p));
+      if (field) this.validations.delete(field);
       if (f.errors) this.errors.set(keyOf(p), f.errors);
     }
     this.emit();
   };
   resetFields = (names?: NamePath[]) => {
-    if (!names) { this.values = this.initial; this.errors.clear(); this.touched.clear(); }
-    else for (const n of names) { const p = toPath(n); this.values = setIn(this.values, p, getIn(this.initial, p)); this.errors.delete(keyOf(p)); this.touched.delete(keyOf(p)); }
+    if (!names) { this.validations = new WeakMap(); this.values = this.initial; this.errors.clear(); this.touched.clear(); }
+    else for (const n of names) {
+      const p = toPath(n);
+      this.errors.delete(keyOf(p));
+      this.touched.delete(keyOf(p));
+      this.replaceValues(setIn(this.values, p, getIn(this.initial, p)));
+      for (const [key, field] of this.fields) {
+        if (startsWith(field.path, p)) {
+          this.validations.delete(field);
+          this.errors.delete(key);
+          this.touched.delete(key);
+        }
+      }
+    }
     this.emit();
   };
 
@@ -167,15 +192,30 @@ export class FormStore<T = any> {
 
   private validatePaths = async (paths: Path[], all: boolean) => {
     const metas = all ? [...this.fields.values()] : paths.map((p) => this.fields.get(keyOf(p))).filter((m): m is FieldMeta => !!m);
+    const token = Symbol();
+    for (const field of metas) this.validations.set(field, token);
     const results = await Promise.all(metas.map(async (m) => [m, await runRules(m.rules(), getIn(this.values, m.path), m.label, this as FormInstance)] as const));
-    for (const [m, errs] of results) { if (errs.length) this.errors.set(keyOf(m.path), errs); else this.errors.delete(keyOf(m.path)); }
+    for (const [field, errors] of results) {
+      const key = keyOf(field.path);
+      if (this.fields.get(key) !== field || this.validations.get(field) !== token) continue;
+      if (errors.length) this.errors.set(key, errors);
+      else this.errors.delete(key);
+    }
     this.emit();
-    return results.filter(([, e]) => e.length).map(([m, errors]) => ({ name: m.path, errors }));
+    return {
+      errorFields: results.filter(([, e]) => e.length).map(([m, errors]) => ({ name: m.path, errors })),
+      superseded: metas.some(field => this.validations.get(field) !== token),
+    };
   };
 
   validateFields = async (names?: NamePath[]): Promise<T> => {
-    const errorFields = await this.validatePaths(names ? names.map(toPath) : [], !names);
-    if (errorFields.length) throw { values: this.values, errorFields } satisfies ValidateErrorEntity;
+    const snapshot = this.values;
+    const fields = [...this.fields.values()];
+    const { errorFields, superseded } = await this.validatePaths(names ? names.map(toPath) : [], !names);
+    // Never submit new or remounted fields against the previous record's validation.
+    const outOfDate = superseded || snapshot !== this.values || fields.length !== this.fields.size ||
+      fields.some(field => this.fields.get(keyOf(field.path)) !== field);
+    if (outOfDate || errorFields.length) throw { values: snapshot, errorFields, outOfDate } satisfies ValidateErrorEntity;
     return this.getFieldsValue(names);
   };
 
@@ -184,6 +224,7 @@ export class FormStore<T = any> {
       (values) => this.callbacks.onFinish?.(values),
       (e: ValidateErrorEntity) => {
         if (!e?.errorFields) throw e;
+        if (e.outOfDate) return;
         this.callbacks.onFinishFailed?.(e);
         requestAnimationFrame(() => {
           const el = this.root?.querySelector<HTMLElement>(".ui-field.has-error");
@@ -214,13 +255,15 @@ const same = (a: unknown, b: unknown) =>
 /** Re-render when the selected slice of the store changes (arrays are compared item by item). */
 function useStoreSelect<S>(store: FormStore, select: () => S, always = false) {
   const [, force] = useReducer((n: number) => n + 1, 0);
+  const latest = useRef(select);
+  latest.current = select;
   const last = useRef<S>(select());
   last.current = select();
   useEffect(() => store.subscribe(() => {
     if (always) { force(); return; }
-    const next = select();
+    const next = latest.current();
     if (!same(next, last.current)) { last.current = next; force(); }
-  }), [store, always]); // eslint-disable-line react-hooks/exhaustive-deps -- select reads the latest props through closure each render
+  }), [store, always]);
 }
 
 /* ---------------------------------------------------------------- <Form> */
@@ -322,6 +365,8 @@ function FormItem({ name, label, rules, extra, help, valuePropName = "value", ge
     const value = getIn(store.values, path);
     control = cloneElement(child, {
       [valuePropName]: value,
+      "aria-required": isRequired || child.props["aria-required"],
+      "aria-describedby": [child.props["aria-describedby"], errors.length ? fieldId + "_error" : help && !noStyle ? fieldId + "_help" : null, extra && !noStyle ? fieldId + "_extra" : null].filter(Boolean).join(" ") || undefined,
       id: child.props.id ?? fieldId,
       "aria-invalid": errors.length ? true : child.props["aria-invalid"],
       onChange: (...args: any[]) => {
@@ -336,7 +381,7 @@ function FormItem({ name, label, rules, extra, help, valuePropName = "value", ge
     control = cloneElement(children as ReactElement<Record<string, any>>, { id: `f_${autoId.replace(/:/g, "")}` });
   } else control = children as ReactNode;
 
-  if (noStyle) return <>{control}{errors.length > 0 && <div className="ui-field-error" role="alert">{errors[0]}</div>}</>;
+  if (noStyle) return <>{control}{errors.length > 0 && <div id={fieldId + "_error"} className="ui-field-error" role="alert">{errors[0]}</div>}</>;
   return (
     <div className={cx("ui-field", errors.length > 0 && "has-error", layout === "inline" && "ui-field-inline", className)} style={style}>
       {label !== undefined && label !== null && label !== "" && (
@@ -348,9 +393,9 @@ function FormItem({ name, label, rules, extra, help, valuePropName = "value", ge
         </label>
       )}
       <div className="ui-field-control">{control}</div>
-      {errors.length > 0 && <div className="ui-field-error" role="alert">{errors[0]}</div>}
-      {help && !errors.length && <div className="ui-field-extra">{help}</div>}
-      {extra && <div className="ui-field-extra">{extra}</div>}
+      {errors.length > 0 && <div id={fieldId + "_error"} className="ui-field-error" role="alert">{errors[0]}</div>}
+      {help && !errors.length && <div id={fieldId && fieldId + "_help"} className="ui-field-extra">{help}</div>}
+      {extra && <div id={fieldId && fieldId + "_extra"} className="ui-field-extra">{extra}</div>}
     </div>
   );
 }

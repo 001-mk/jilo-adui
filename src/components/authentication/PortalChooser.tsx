@@ -12,7 +12,11 @@ const ORDER: PortalKey[] = ["vendor", "staff", "admin", "superadmin"];
 /** Landing page: pick the sign-in that matches your role. Signed-in users go straight to their dashboard. */
 export default function PortalChooser() {
   const navigate = useNavigate();
-  useEffect(() => { getCurrentUser().then(() => navigate("/dashboard", { replace: true })).catch(() => undefined); }, [navigate]);
+  useEffect(() => {
+    const controller = new AbortController();
+    getCurrentUser(controller.signal).then(() => { if (!controller.signal.aborted) navigate("/dashboard", { replace: true }); }).catch(() => undefined);
+    return () => controller.abort();
+  }, [navigate]);
   return (
     <main className="portal-chooser">
       <div className="portal-chooser-inner">

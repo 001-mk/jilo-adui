@@ -40,7 +40,8 @@ export default function Commission() {
   };
   const current = editing && editing !== "new" ? editing : null;
   const submit = async () => {
-    const v = await form.validateFields();
+    const v = await form.validateFields().catch(() => null);
+    if (!v) return;
     const input = toInput(v, current?.id);
     // Always show what the change does to prices before it happens.
     const p = await commissionApi.preview(input).catch((e) => { onError(e); return null; });
@@ -107,7 +108,7 @@ export default function Commission() {
           <Form.Item name="isActive" label="Active" valuePropName="checked"><Switch /></Form.Item>
         </div>
         <Form.Item noStyle shouldUpdate>{({ getFieldsValue }) => <RuleExample values={getFieldsValue() as FormValues} />}</Form.Item>
-        <Space><Button loading={preview.isPending} onClick={async () => preview.mutate(toInput(await form.validateFields(), current?.id))}>Check price impact</Button>{impact && <span className="modal-copy">{impact.variants ? `${impact.variants} listing prices would change` : "No listing prices change"}</span>}</Space>
+        <Space><Button loading={preview.isPending} onClick={async () => { const v = await form.validateFields().catch(() => null); if (v) preview.mutate(toInput(v, current?.id)); }}>Check price impact</Button>{impact && <span className="modal-copy">{impact.variants ? `${impact.variants} listing prices would change` : "No listing prices change"}</span>}</Space>
         {impact && impact.variants > 0 && <ImpactList impact={impact} />}
       </Form>
     </Modal>

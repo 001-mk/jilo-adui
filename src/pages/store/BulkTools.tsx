@@ -6,7 +6,8 @@ import { money, vendorApi, type Category } from "../../api/admin";
 import { getAuthError } from "../../api/auth";
 import { bulkApi, type BulkCreateResult, type BulkPriceStockResult } from "../../api/commerce";
 import { PageHero } from "../../components/ui";
-import { downloadText, parseCsv, rupeesToPaise, safeCell } from "../../helper/csv";
+import { downloadText, safeCell } from "../../helper/csv";
+import { gstRate, parseCsv, rupeesToPaise, wholeNumber } from "./importCsv";
 
 const csvCell = (v: unknown) => { const s = safeCell(String(v ?? "")); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const toCsv = (rows: unknown[][]) => rows.map((r) => r.map(csvCell).join(",")).join("\n");
@@ -24,10 +25,10 @@ type Change = { sku: string; product: string; price?: [number, number]; mrp?: [n
 /** Every SKU of the seller with its current price (as entered), MRP and stock. */
 async function currentSkus(): Promise<Map<string, Current>> {
   const map = new Map<string, Current>();
-  for (let page = 1; page <= 20; page++) {
+  for (let page = 1; ; page++) {
     const res = await vendorApi.products.list({ page, limit: 100, sort: "name" });
     res.items.filter((p) => p.status !== "archived").forEach((p) => p.variants.forEach((v) => map.set(v.sku.toUpperCase(), { sku: v.sku, product: p.name, variant: v.title, price: v.vendorPrice ?? v.price, mrp: v.compareAtPrice ?? null, stock: v.stock })));
-    if (page >= res.totalPages) break;
+    if (!res.items.length || page >= res.totalPages) break;
   }
   return map;
 }
@@ -47,10 +48,8 @@ export default function BulkTools() {
     setBusy("export");
     try {
       const rows: unknown[][] = [["sku", "product", "variant", "price", "mrp", "stock"]];
-      for (let page = 1; page <= 20; page++) {
-        const res = await vendorApi.products.list({ page, limit: 100, sort: "name" });
-        res.items.filter((p) => p.status !== "archived").forEach((p) => p.variants.forEach((v) => rows.push([v.sku, p.name, v.title, ((v.vendorPrice ?? v.price) / 100).toFixed(2), v.compareAtPrice ? (v.compareAtPrice / 100).toFixed(2) : "", v.stock])));
-        if (page >= res.totalPages) break;
+      for (const v of (await currentSkus()).values()) {
+        rows.push([v.sku, v.product, v.variant, (v.price / 100).toFixed(2), v.mrp ? (v.mrp / 100).toFixed(2) : "", v.stock]);
       }
       downloadText("my-prices-and-stock.csv", toCsv(rows));
     } catch (e) { message.error(getAuthError(e)); } finally { setBusy(null); }
@@ -60,16 +59,13 @@ export default function BulkTools() {
     setBusy("stock"); setStockResult(null);
     try {
       const rows = parseCsv(await readFile(file));
+      if (!["stock", "price", "mrp"].some((key) => key in rows[0])) throw new Error("Include a stock, price or MRP column.");
       const bad: string[] = [];
       const payload = rows.map((r, i) => {
-        const price = rupeesToPaise(r.price); const mrp = rupeesToPaise(r.mrp); const stock = r.stock === "" || r.stock === undefined ? undefined : Number(r.stock);
-        if (!r.sku) bad.push(`Row ${i + 2}: missing SKU`);
-        if (price === null || mrp === null || (stock !== undefined && !(Number.isInteger(stock) && stock >= 0))) bad.push(`Row ${i + 2} (${r.sku}): price, MRP or stock is not a valid number`);
+        const price = rupeesToPaise(r.price); const mrp = rupeesToPaise(r.mrp); const stock = wholeNumber(r.stock, 0, 1_000_000, `Row ${i + 2} stock`);
+        if (price === null || mrp === null) bad.push(`Row ${i + 2} (${r.sku}): enter price and MRP in rupees with up to two decimal places`);
         return { sku: r.sku, ...(price !== undefined && price !== null ? { price } : {}), ...(mrp !== undefined && mrp !== null ? { compareAtPrice: mrp } : {}), ...(stock !== undefined ? { stock } : {}) };
       });
-      if (!rows.length) bad.push("The file has no rows. Keep the header row from the template.");
-      const dup = payload.map((r) => r.sku?.toUpperCase()).filter((x, i, a) => x && a.indexOf(x) !== i);
-      if (dup.length) bad.push(`SKU listed twice: ${[...new Set(dup)].slice(0, 5).join(", ")}`);
       if (bad.length) { message.error(`${bad.length} problem${bad.length === 1 ? "" : "s"} in the file`); setStockResult({ updated: 0, notFound: [], errors: bad.slice(0, 50).map((e) => ({ sku: "", error: e })) }); return; }
       // Compare with what's in the store now, so the seller sees exactly what will change before saving.
       const now = await currentSkus();
@@ -79,12 +75,22 @@ export default function BulkTools() {
         if (!cur) { notFound.push(r.sku); continue; }
         const c: Change = { sku: cur.sku, product: `${cur.product} · ${cur.variant}` };
         if (r.price !== undefined && r.price !== cur.price) c.price = [cur.price, r.price];
-        if (r.compareAtPrice !== undefined && r.compareAtPrice !== cur.mrp) c.mrp = [cur.mrp, r.compareAtPrice];
+        if (r.compareAtPrice !== undefined && r.compareAtPrice !== (cur.mrp ?? 0)) c.mrp = [cur.mrp, r.compareAtPrice];
         if (r.stock !== undefined && r.stock !== cur.stock) c.stock = [cur.stock, r.stock];
         const price = r.price ?? cur.price; const mrp = r.compareAtPrice ?? cur.mrp;
         if (mrp && price > mrp) { bad.push(`${cur.sku}: MRP (${money(mrp)}) is below the price (${money(price)})`); continue; }
-        if (c.price || c.mrp || c.stock) { changes.push(c); changed.push(r); } else unchanged++;
+        if (c.price || c.mrp || c.stock) {
+          changes.push(c);
+          // A price-only edit must not overwrite sales made after the preview loaded.
+          changed.push({
+            sku: cur.sku,
+            ...(c.price && { price: c.price[1] }),
+            ...(c.mrp && { compareAtPrice: c.mrp[1] }),
+            ...(c.stock && { stock: c.stock[1] }),
+          });
+        } else unchanged++;
       }
+      if (changes.length > 2000) bad.push("Update at most 2,000 SKUs at a time.");
       if (bad.length) { setStockResult({ updated: 0, notFound: [], errors: bad.slice(0, 50).map((e) => ({ sku: "", error: e })) }); message.error("Fix the problems listed and upload again"); return; }
       if (!changes.length) { message.info(notFound.length ? "Nothing to change: the SKUs in the file aren't in your store or already match" : "Nothing to change: everything already matches"); setStockResult({ updated: 0, notFound, errors: [] }); return; }
       setReview({ changes, unchanged, notFound, payload: changed });
@@ -116,16 +122,18 @@ export default function BulkTools() {
         if (!cat) errors.push(`“${name}”: category “${first.category}” not found (use a name from your category list)`);
         if ((first.description ?? "").length < 10) errors.push(`“${name}”: description must be at least 10 characters`);
         if (first.hsn_code && !/^(\d{4}|\d{6}|\d{8})$/.test(first.hsn_code)) errors.push(`“${name}”: HSN code must be 4, 6 or 8 digits`);
+        if (lines.length > 100) errors.push(`“${name}” has more than 100 variants`);
         const variants = lines.map(({ row, r }) => {
-          const price = rupeesToPaise(r.price); const mrp = rupeesToPaise(r.mrp); const stock = Number(r.stock || 0); const weight = r.weight_grams ? Number(r.weight_grams) : undefined;
-          if (!r.sku || !/^[A-Za-z0-9._-]{1,64}$/.test(r.sku)) errors.push(`Row ${row}: SKU must be letters, digits, . _ - (max 64)`);
+          const price = rupeesToPaise(r.price); const mrp = rupeesToPaise(r.mrp); const stock = wholeNumber(r.stock, 0, 1_000_000, `Row ${row} stock`) ?? 0;
+          const weight = wholeNumber(r.weight_grams, 1, 100_000, `Row ${row} weight in grams`);
+          if (mrp === null) errors.push(`Row ${row}: invalid MRP`);
           if (price === undefined || price === null) errors.push(`Row ${row}: price is required`);
           if (mrp !== undefined && mrp !== null && price && mrp < price) errors.push(`Row ${row}: MRP is below the price`);
-          return { sku: r.sku, title: r.variant || "Standard", price: price ?? 0, ...(mrp ? { compareAtPrice: mrp } : {}), stock: Number.isFinite(stock) ? stock : 0, ...(weight ? { weightGrams: weight } : {}) };
+          return { sku: r.sku, title: r.variant || "Standard", price: price ?? 0, ...(mrp ? { compareAtPrice: mrp } : {}), stock, ...(weight ? { weightGrams: weight } : {}) };
         });
         return {
           name, categoryId: cat?.id, description: first.description, ...(first.short_description ? { shortDescription: first.short_description } : {}),
-          ...(first.brand ? { brand: first.brand } : {}), ...(first.hsn_code ? { hsnCode: first.hsn_code } : {}), taxRate: Number(first.gst_percent || 0),
+          ...(first.brand ? { brand: first.brand } : {}), ...(first.hsn_code ? { hsnCode: first.hsn_code } : {}), taxRate: gstRate(first.gst_percent, lines[0].row),
           tags: (first.tags ?? "").split(/[;|]/).map((t) => t.trim()).filter(Boolean).slice(0, 20), variants,
         };
       });
@@ -154,7 +162,7 @@ export default function BulkTools() {
     <div className="dashboard-grid">
       <article className="panel">
         <div className="panel-heading"><div><span>Inventory</span><h3>Update prices & stock</h3></div></div>
-        <ol className="modal-copy" style={{ paddingLeft: 18 }}><li>Download your current SKUs.</li><li>Change price, MRP (₹) or stock. Leave a cell empty to keep it.</li><li>Upload. You see every change before anything is saved.</li></ol>
+        <ol className="modal-copy" style={{ paddingLeft: 18 }}><li>Download your current SKUs.</li><li>Change price, MRP (₹) or stock. Leave a cell empty to keep it. Enter 0 to clear MRP.</li><li>Upload up to 2,000 changes and review them before saving.</li></ol>
         <Space wrap>
           <Button icon={<FiDownload />} loading={busy === "export"} onClick={exportCurrent}>Download my SKUs</Button>
           <Upload accept=".csv,text/csv" showUploadList={false} beforeUpload={(f) => { void uploadStock(f); return false; }}><Button type="primary" icon={<FiUpload />} loading={busy === "stock"}>Upload CSV</Button></Upload>

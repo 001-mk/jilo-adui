@@ -14,10 +14,26 @@ bun run dev            # http://localhost:5173 (must be in the API's CORS_ORIGIN
 | Script | What it does |
 |---|---|
 | `bun run dev` | Dev server on port 5173 |
+| `bun run check` | Run lint, regression tests, type checking and a production build |
+| `bun test` | Run the tests in `tests/` without starting the API |
 | `bun run typecheck` | `tsc --noEmit` |
 | `bun run lint` | ESLint, zero warnings allowed |
 | `bun run build` | Typecheck, then production build to `dist/` |
 | `bun run preview` | Serve the production build |
+
+## Testing the UI
+
+Bun preloads `tests/dom.ts` through `bunfig.toml` so React Testing Library can render components in Happy DOM.
+Run `bun test tests/ui.test.tsx` for form and table interactions or `bun test tests/form.test.ts` for asynchronous validation.
+These tests run locally without a browser or backend. Use the development server for visual checks and live API testing.
+
+## Seller CSV imports
+
+Download the template from Seller Hub → Bulk tools. Save it as a comma-separated UTF-8 file.
+Keep the headers and quote values containing commas. Each row needs a unique SKU.
+Prices accept up to two decimal places and Indian or international digit grouping.
+For inventory updates, a blank cell preserves the current value and an MRP of zero clears it.
+Review up to 2,000 changed SKUs per upload. Product imports accept up to 100 drafts with up to 100 variants each.
 
 ## Environment
 

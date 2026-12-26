@@ -58,7 +58,7 @@ export const PORTALS: Record<PortalKey, Portal> = {
 };
 
 export const portalForRole = (role?: UserRole | null): Portal => PORTALS[(role as PortalKey) ?? "admin"] ?? PORTALS.admin;
-export const isPortalKey = (value?: string): value is PortalKey => Boolean(value && value in PORTALS);
+export const isPortalKey = (value?: string): value is PortalKey => Boolean(value && Object.prototype.hasOwnProperty.call(PORTALS, value));
 export const loginPath = (role?: UserRole | null) => `/login/${portalForRole(role).key}`;
 
 const LAST_PORTAL = "last_portal";

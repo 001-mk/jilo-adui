@@ -25,8 +25,10 @@ export default function Login() {
 
   useEffect(() => {
     if (!portal) return;
-    getCurrentUser().then((user) => { if (user.role === portal.role) { dispatch(LOAD_AUTH_DATAS(user)); navigate("/dashboard", { replace: true }); } }).catch(() => undefined);
-  }, [portal?.key]);
+    const controller = new AbortController();
+    getCurrentUser(controller.signal).then((user) => { if (!controller.signal.aborted && user.role === portal.role) { dispatch(LOAD_AUTH_DATAS(user)); navigate("/dashboard", { replace: true }); } }).catch(() => undefined);
+    return () => controller.abort();
+  }, [dispatch, navigate, portal]);
 
   if (!portal) return <Navigate to="/" replace />;
 
