@@ -1,3 +1,4 @@
+import { departmentName, isService } from "../../config/departments";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Descriptions, Drawer, Image, InputNumber, Rate, Skeleton, Space, Switch, Table, Tag, Tooltip, message } from "../../ui";
@@ -7,6 +8,7 @@ import { adminApi, dateLabel, money, vendorApi, vendorPortalApi, type DuplicateM
 import { FLAGS, LOW_STOCK, discountOf, liveVariants, maxDiscount, reviewChecks, shopUrl, stockOf, waitingFor, type Flag } from "./productHelpers";
 import { apiGet, apiPost, getAuthError } from "../../api/auth";
 import { StatusTag } from "../../components/ui";
+import { FashionReview } from "./FashionDetails";
 import { useCan, useIsVendor } from "../../components/roles";
 
 type Actions = { onApprove: (p: Product) => void; approving: boolean; onReject: (p: Product) => void; onEdit: (id: string) => void; onArchive: (p: Product) => void };
@@ -24,6 +26,7 @@ export default function ProductDrawer({ productId, initial, onClose, actions }: 
   const saveStock = useMutation({ mutationFn: () => vendorPortalApi.setStock(p!.id, Object.entries(stock).map(([sku, n]) => ({ sku, stock: n }))), onSuccess: () => { message.success("Stock updated"); refresh(); }, onError });
 
   const url = p ? shopUrl(p) : null;
+  const service = isService(p?.specs?.market_department);
   const dirty = Object.keys(stock).length > 0;
   const canEditStock = vendor && p?.status !== "archived";
 
@@ -34,12 +37,17 @@ export default function ProductDrawer({ productId, initial, onClose, actions }: 
           {p.status === "rejected" && p.rejectionReason && <Alert type="error" showIcon message={vendor ? "Changes requested by the marketplace" : "Rejected"} description={p.rejectionReason} />}
           {p.status === "pending_review" && <Alert type="info" showIcon message={vendor ? "Waiting for marketplace review" : `Waiting for review for ${waitingFor(p.updatedAt)}`} description={vendor ? "You'll be emailed when it's approved or if changes are needed." : undefined} />}
 
-          <section className="metric-grid">
+          {service ? <Descriptions column={1} bordered items={[
+            { label: "Service", children: departmentName(p.specs?.market_department) },
+            { label: "Area served", children: p.specs?.service_area },
+            { label: "Availability", children: p.specs?.service_hours || "Ask provider" },
+            { label: "Pricing", children: "Request a quote in chat" },
+          ]} /> : <section className="metric-grid">
             <div className="metric"><span>Price from</span><strong>{money(p.minPrice)}</strong>{maxDiscount(p) > 0 && <small>Up to {maxDiscount(p)}% below MRP</small>}</div>
             <div className="metric"><span>In stock</span><strong>{stockOf(p)} units</strong><small>{liveVariants(p).filter((v) => v.stock > 0).length} of {liveVariants(p).length} variants available</small></div>
             <div className="metric"><span>Units sold</span><strong>{p.soldCount}</strong></div>
             <div className="metric"><span>Rating</span><strong>{p.ratingCount ? `${Number(p.ratingAvg).toFixed(1)} ★` : "—"}</strong><small>{p.ratingCount ? `${p.ratingCount} review${p.ratingCount === 1 ? "" : "s"}` : "No reviews yet"}</small></div>
-          </section>
+          </section>}
 
           {!vendor && p.status === "pending_review" && (
             <div>
@@ -50,19 +58,20 @@ export default function ProductDrawer({ productId, initial, onClose, actions }: 
 
           {p.images.length > 0 && <Image.PreviewGroup><div className="image-input">{p.images.map((img) => <Image key={img.url} src={img.url} alt={img.alt} width={104} height={104} style={{ objectFit: "cover", borderRadius: 10 }} />)}</div></Image.PreviewGroup>}
 
+          {!service && <FashionReview product={p} />}
           <Descriptions column={2} size="small" bordered items={[
             ...(!vendor ? [{ label: "Seller", children: p.vendor ? <Link to={`/vendors?id=${p.vendor.id}`}>{p.vendor.storeName}</Link> : "—" }] : []),
             { label: "Category", children: p.category?.name ?? "—" },
-            { label: "Brand", children: p.brand || "—" },
-            { label: "GST", children: `${p.taxRate}%` },
+            ...(!service ? [{ label: "Department", children: departmentName(p.specs?.market_department) || "Other product" }, { label: "Brand", children: p.brand || "—" },
+            { label: "GST", children: `${p.taxRate}%` }] : []),
             { label: "Rating", children: p.ratingCount ? <Rate disabled allowHalf value={Number(p.ratingAvg)} style={{ fontSize: 14 }} /> : "No reviews" },
             { label: "Listed", children: dateLabel(p.createdAt) },
             { label: "Last changed", children: dateLabel(p.updatedAt, true) },
             { label: "Tags", children: p.tags.length ? p.tags.map((t) => <Tag key={t}>{t}</Tag>) : "—" },
-            ...(vendor ? [{ label: "Linked products", children: p.linkedProductIds?.length ? `${p.linkedProductIds.length} linked` : "None — add some in Edit to cross-sell" }] : []),
+            ...(vendor && !service ? [{ label: "Linked products", children: p.linkedProductIds?.length ? `${p.linkedProductIds.length} linked` : "None — add some in Edit to cross-sell" }] : []),
           ]} />
 
-          {!vendor && (
+          {!vendor && !service && (
             <div>
               <h4>Storefront placement</h4>
               {p.status !== "active" && <p className="modal-copy">Only live products can be placed in storefront collections.</p>}
@@ -72,7 +81,7 @@ export default function ProductDrawer({ productId, initial, onClose, actions }: 
 
           <div><h4>Description</h4>{p.shortDescription && <p><strong>{p.shortDescription}</strong></p>}<p className="pre-wrap">{p.description}</p></div>
 
-          <div>
+          {!service && <div>
             <Space style={{ width: "100%", justifyContent: "space-between" }}>
               <h4>Variants</h4>
               {canEditStock && dirty && <Space><Button size="small" onClick={() => setStock({})}>Undo</Button><Button size="small" type="primary" icon={<FiSave />} loading={saveStock.isPending} onClick={() => saveStock.mutate()}>Save stock</Button></Space>}
@@ -90,7 +99,7 @@ export default function ProductDrawer({ productId, initial, onClose, actions }: 
               { title: "Weight", render: (_: unknown, v: Variant) => (v.weightGrams ? `${v.weightGrams} g` : <Tooltip title="Needed to calculate courier charges"><Tag color="orange">Missing</Tag></Tooltip>) },
               { title: "On sale", render: (_: unknown, v: Variant) => (v.isActive === false ? <Tag>Hidden</Tag> : <Tag color="green">Yes</Tag>) },
             ]} />
-          </div>
+          </div>}
 
           {!vendor && <DuplicatePanel productId={p.id} />}
 

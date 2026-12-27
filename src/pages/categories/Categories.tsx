@@ -1,3 +1,4 @@
+import { departments } from "../../config/departments";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Avatar, Button, Empty, Form, Input, InputNumber, Modal, Popconfirm, Segmented, Select, Space, Switch, Table, Tag, message } from "../../ui";
@@ -89,12 +90,15 @@ export default function Categories() {
   const isSubcategoryForm = Boolean(editing?.parentId) || (!editing?.id && view === "subcategories");
   const parentOptions = all.filter((category) => !category.parentId && !excluded.has(category.id)).map((category) => ({ value: category.id, label: category.name }));
 
+  const canTheme = useCan("settings.manage");
   const columns = [
     { title: "Category", render: (_: unknown, category: Row) => <div className="person-cell category-person"><Avatar shape="square" size={46} src={category.imageUrl} icon={<FiTag />} /><span><strong>{category.name}</strong><small>/{category.slug}</small></span></div> },
     { title: "Level", width: 110, render: (_: unknown, category: Row) => <Tag color={category.parentId ? "orange" : "gold"}>{category.parentId ? "Sub-category" : "Top level"}</Tag> },
     { title: "Children", width: 90, render: (_: unknown, category: Row) => all.filter((item) => item.parentId === category.id).length || "—" },
     { title: "Order", dataIndex: "position", width: 80 },
     { title: "Storefront", width: 120, render: (_: unknown, category: Row) => <Space><Switch size="small" checked={category.isActive} disabled={!canManage || update.isPending} onChange={(isActive) => update.mutate({ id: category.id, isActive })} /><span>{category.isActive ? "Visible" : "Hidden"}</span></Space> },
+    ...(canTheme ? [{ title: "Page theme", width: 110, render: (_: unknown, category: Row) =>
+      <Link to={`/site?tab=collections&category=${category.id}`} aria-label={`Customize theme for ${category.name}`}>Customize</Link> }] : []),
     ...(canManage ? [{ title: "Actions", width: 150, render: (_: unknown, category: Row) => <Space>
       <Button size="small" icon={<FiPlus />} onClick={() => open({ parentId: category.id })} aria-label={`Add a sub-category to ${category.name}`} />
       <Button size="small" icon={<FiEdit2 />} onClick={() => open(category)} aria-label={`Edit ${category.name}`} />
@@ -107,12 +111,19 @@ export default function Categories() {
     { title: "Catalog", width: 130, render: (_: unknown, item: (typeof attributeRows)[number]) => <Link to={`/product/all_product?status=all&search=${encodeURIComponent(item.name)}`}>View products</Link> },
   ];
 
+  const suggestions = departments.filter(d => !all.some(c => c.name.trim().toLowerCase() === d.label.toLowerCase()));
   return <div className="modern-page catalog-page">
     <PageHero kicker="Catalog structure" title="Categories" description="Build a clean storefront hierarchy, control visibility, and keep product discovery organised.">
       {canManage && (view === "parents" || view === "subcategories") && <Button type="primary" icon={<FiPlus />} onClick={() => open(view === "subcategories" ? { parentId: all.find((category) => !category.parentId)?.id } : {})}>{view === "subcategories" ? "New sub-category" : "New parent category"}</Button>}
     </PageHero>
     <div className="catalog-view-switch"><button className={view === "parents" ? "active" : ""} onClick={() => { setView("parents"); setSearch(""); }}><FiFolder /><span><strong>Parent categories</strong><small>Main storefront departments</small></span></button><button className={view === "subcategories" ? "active" : ""} onClick={() => { setView("subcategories"); setSearch(""); }}><FiLayers /><span><strong>Sub-categories</strong><small>Product groups inside a parent</small></span></button><Link to="/catalog/brands" className="catalog-view-link"><button type="button"><FiAward /><span><strong>Brands</strong><small>Master brand list →</small></span></button></Link><button className={view === "tags" ? "active" : ""} onClick={() => { setView("tags"); setSearch(""); }}><FiTag /><span><strong>Product tags</strong><small>Search and discovery keywords</small></span></button></div>
     <Alert className="catalog-explainer" type="info" showIcon message={view === "parents" ? "What is a parent category?" : view === "subcategories" ? "How sub-categories work" : view === "brands" ? "How brands are managed" : "How product tags are managed"} description={view === "parents" ? "A parent category is a top-level storefront department, such as Grocery or Beauty. It has no parent of its own and can contain several sub-categories." : view === "subcategories" ? "A sub-category belongs under one parent—for example, Snacks under Grocery. Vendors select the most specific category when listing a product." : view === "brands" ? "Brands come from product listings. Vendors enter their product brand; this view shows the shared values currently used across the marketplace." : "Tags are short product keywords such as organic, handmade, or vegan. Vendors add them to listings and customers use them for discovery."} />
+    {canManage && view === "parents" && query.isSuccess && suggestions.length > 0 &&
+      <section className="panel department-picker">
+        <strong>Set up product and service categories</strong>
+        <small>Choose a suggested name to review its settings before creating a category.</small>
+        <div>{suggestions.map(d => <button type="button" key={d.value} onClick={() => open({ name: d.label })}>+ {d.label}</button>)}</div>
+      </section>}
     <section className="catalog-summary-grid">
       <article><span><FiLayers /></span><div><small>Total categories</small><strong>{all.length}</strong><em>Across the full catalog</em></div></article>
       <article><span><FiFolder /></span><div><small>Top-level groups</small><strong>{roots}</strong><em>{all.length - roots} nested below them</em></div></article>

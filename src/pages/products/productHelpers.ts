@@ -1,3 +1,4 @@
+import { isService } from "../../config/departments";
 import type { Product, Variant } from "../../api/admin";
 import { PROJECT } from "../../config/project";
 
@@ -24,7 +25,11 @@ export const waitingFor = (iso: string) => {
 };
 
 /** What a moderator should look at before approving. Nothing here blocks approval; it guides it. */
-export const reviewChecks = (p: Product) => [
+export const reviewChecks = (p: Product) => isService(p.specs?.market_department) ? [
+  { ok: Boolean(p.specs?.service_area?.trim()), label: "Area served" },
+  { ok: Boolean(p.description?.trim()), label: "Service description" },
+  { ok: p.images.length > 0, label: "Work samples" },
+] : [
   { ok: p.images.length >= 2, label: p.images.length ? `${p.images.length} photo${p.images.length === 1 ? "" : "s"} (2+ recommended)` : "No photos" },
   { ok: p.description.length >= 100, label: `Description is ${p.description.length} characters (100+ recommended)` },
   { ok: Boolean(p.shortDescription), label: p.shortDescription ? "Has a short description for listing cards" : "No short description for listing cards" },

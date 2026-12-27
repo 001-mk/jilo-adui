@@ -125,7 +125,8 @@ export interface FooterSettings {
 }
 export type CollectionTheme = "sunset" | "ocean" | "forest" | "berry" | "midnight" | "gold";
 export interface CollectionPage { title?: string; subtitle?: string; theme: CollectionTheme; imageUrl?: string; spotlight?: boolean }
-export interface CollectionsSettings { newArrivals: CollectionPage; bestSellers: CollectionPage }
+export type CategoryPage = Omit<CollectionPage, "spotlight"> & { key: string };
+export interface CollectionsSettings { categoryPages?: CategoryPage[]; newArrivals: CollectionPage; bestSellers: CollectionPage }
 export interface SiteSettings { general: GeneralSettings; maintenance: MaintenanceSettings; announcement: AnnouncementSettings; homepage: HomepageSettings; navigation: NavigationSettings; footer: FooterSettings; collections: CollectionsSettings }
 export interface CmsPageRow { id: string; slug: string; title: string; seoTitle: string | null; seoDescription: string | null; isPublished: boolean; showInFooter: boolean; position: number; updatedAt: string; length: number }
 export interface CmsPage extends CmsPageRow { body: string }

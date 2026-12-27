@@ -16,6 +16,8 @@ export default defineConfig({
           if (!id.includes('node_modules')) return
           // Only split libraries that never import each other: manual chunks with circular imports crash at startup
           // ("Cannot access … before initialization"). The UI kit's Radix primitives are left to Rollup.
+          if (id.includes('/three/build/three.core.js')) return 'model-core'
+          if (id.includes('/three/build/three.module.js')) return 'model-renderer'
           if (id.includes('recharts') || id.includes('d3-')) return 'charts'
           // The editor core is independent of the entry point that registers plugins.
           if (id.includes('/jodit/esm/langs/')) return 'editor-locales'

@@ -26,7 +26,7 @@ type Change = { sku: string; product: string; price?: [number, number]; mrp?: [n
 async function currentSkus(): Promise<Map<string, Current>> {
   const map = new Map<string, Current>();
   for (let page = 1; ; page++) {
-    const res = await vendorApi.products.list({ page, limit: 100, sort: "name" });
+    const res = await vendorApi.products.list({ department: "products", page, limit: 100, sort: "name" });
     res.items.filter((p) => p.status !== "archived").forEach((p) => p.variants.forEach((v) => map.set(v.sku.toUpperCase(), { sku: v.sku, product: p.name, variant: v.title, price: v.vendorPrice ?? v.price, mrp: v.compareAtPrice ?? null, stock: v.stock })));
     if (!res.items.length || page >= res.totalPages) break;
   }

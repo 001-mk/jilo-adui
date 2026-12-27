@@ -40,7 +40,7 @@ export default function SiteSettings() {
       { key: "status", label: "Checkout & announcement", children: withSettings((x) => <Status maintenance={x.maintenance} announcement={x.announcement} />) },
       { key: "navigation", label: "Header menu", children: withSettings((x) => <NavigationEditor value={x.navigation} />) },
       { key: "footer", label: "Footer", children: withSettings((x) => <FooterEditor value={x.footer} />) },
-      { key: "collections", label: "New & best sellers", children: withSettings((x) => <CollectionsEditor value={x.collections} />) },
+      { key: "collections", label: "Categories & collections", children: withSettings((x) => <CollectionsEditor value={x.collections} />) },
       { key: "pages", label: "Pages", children: <Pages /> },
       { key: "agreement", label: "Seller agreement", children: <SellerAgreement /> },
       { key: "newsletter", label: "Newsletter", children: <Newsletter /> },

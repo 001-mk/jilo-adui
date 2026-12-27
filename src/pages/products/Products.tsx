@@ -1,3 +1,4 @@
+import { departmentName, isService, products, services } from "../../config/departments";
 import { useDeferredValue, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Avatar, Button, Dropdown, Input, Modal, Select, Space, Table, Tag, Tooltip, TreeSelect, message } from "../../ui";
@@ -9,6 +10,8 @@ import { getAuthError } from "../../api/auth";
 import { PageHero, QueryView, StatusTag } from "../../components/ui";
 import { useCan, useIsVendor } from "../../components/roles";
 import VendorPicker from "../../components/VendorPicker";
+import Studio from "./studio/Studio";
+import type { Assignment } from "./studio/outfit";
 import ProductEditor from "./ProductEditor";
 import ProductDrawer from "./ProductDrawer";
 import { FLAGS, LOW_STOCK, maxDiscount, shopUrl, stockOf, stockState, waitingFor } from "./productHelpers";
@@ -45,6 +48,9 @@ export default function Products() {
   const client = useQueryClient(); const vendor = useIsVendor(); const canManage = useCan("products.moderate");
   const [params, setParams] = useSearchParams();
   const setParam = (key: string, value?: string | null) => { if (value) params.set(key, value); else params.delete(key); setParams(params, { replace: true }); };
+  const department = params.get("department") ?? "";
+  const serviceView = department === "services" || isService(department);
+  const [initialDepartment, setInitialDepartment] = useState<string>();
   const vendorFilter = vendor ? null : params.get("vendor");
   const status = (params.get("status") as TabKey) || (vendor || vendorFilter ? "all" : "pending_review");
   const stock = params.get("stock") as "out" | "low" | null;
@@ -56,6 +62,8 @@ export default function Products() {
   const [page, setPage] = useState(1); const [selected, setSelected] = useState<string[]>([]);
   const [rejecting, setRejecting] = useState<Product | null>(null); const [reason, setReason] = useState("");
   const [editing, setEditing] = useState<string | "new" | null>(() => (vendor && params.get("new") ? "new" : null));
+  const [studio, setStudio] = useState(false);
+  const [assignment, setAssignment] = useState<Assignment>();
   const [exporting, setExporting] = useState(false);
   /** Every product matching the current filters (not just this page). */
   const exportAll = async () => {
@@ -63,17 +71,17 @@ export default function Products() {
     try {
       const { page: _p, limit: _l, ...filters } = query_;
       const all = await fetchAll((page, limit) => (vendor ? vendorApi.products.list({ ...filters, page, limit }) : adminApi.products.list({ ...filters, page, limit })));
-      if (!all.length) { message.info("No products match these filters"); return; }
-      exportCsv(`products-${new Date().toISOString().slice(0, 10)}.csv`, all.map((p) => ({ name: p.name, sku: p.variants.map((v) => v.sku).join(" "), seller: p.vendor?.storeName, category: p.category?.name, brand: p.brand, status: p.status, fromPrice: p.minPrice / 100, stock: stockOf(p), sold: p.soldCount, rating: p.ratingAvg, reviews: p.ratingCount, gst: p.taxRate, featured: p.isFeatured, updated: p.updatedAt })));
+      if (!all.length) { message.info("No listings match these filters"); return; }
+      exportCsv(`listings-${new Date().toISOString().slice(0, 10)}.csv`, all.map((p) => ({ name: p.name, department: departmentName(p.specs?.market_department), area: p.specs?.service_area, sku: isService(p.specs?.market_department) ? "" : p.variants.map((v) => v.sku).join(" "), seller: p.vendor?.storeName, category: p.category?.name, brand: p.brand, status: p.status, fromPrice: isService(p.specs?.market_department) ? "" : p.minPrice / 100, stock: isService(p.specs?.market_department) ? "" : stockOf(p), sold: isService(p.specs?.market_department) ? "" : p.soldCount, rating: p.ratingAvg, reviews: p.ratingCount, gst: p.taxRate, featured: p.isFeatured, updated: p.updatedAt })));
       message.success(`${all.length} products exported`);
     } catch (e) { onError(e); } finally { setExporting(false); }
   };
 
   const stats = useQuery({ queryKey: ["product-stats", vendor], queryFn: vendor ? vendorApi.products.stats : adminApi.products.stats });
   const categories = useQuery({ queryKey: ["product-category-tree", vendor], queryFn: async () => (vendor ? nestedTree(await vendorApi.categories()) : flatTree(await adminApi.categories.list())), staleTime: 5 * 60_000 });
-  const query_ = { page, limit: 10, sort, ...(term ? { search: term } : {}), ...(status !== "all" ? { status } : {}), ...(vendorFilter ? { vendorId: vendorFilter } : {}), ...(categoryId ? { categoryId } : {}), ...(stock ? { stock } : {}), ...(flag ? { flag } : {}) };
-  const query = useQuery({ queryKey: ["products", vendor, query_], queryFn: () => (vendor ? vendorApi.products.list(query_) : adminApi.products.list(query_)), placeholderData: (old) => old });
-  const refresh = () => ["products", "product", "product-stats", "dashboard", "vendor-summary"].forEach((k) => client.invalidateQueries({ queryKey: [k] }));
+  const query_ = { ...(department ? { department } : {}), page, limit: 10, sort, ...(term ? { search: term } : {}), ...(status !== "all" ? { status } : {}), ...(vendorFilter ? { vendorId: vendorFilter } : {}), ...(categoryId ? { categoryId } : {}), ...(stock ? { stock } : {}), ...(flag ? { flag } : {}) };
+  const query = useQuery({ queryKey: ["products", vendor, query_], queryFn: () => (vendor ? vendorApi.products.list(query_) : adminApi.products.list(query_)) });
+  const refresh = () => ["products", "product", "vendor-product", "vendor-catalog-values", "product-stats", "dashboard", "vendor-summary"].forEach((k) => client.invalidateQueries({ queryKey: [k] }));
   const onError = (e: unknown) => message.error(getAuthError(e));
 
   const approve = useMutation({ mutationFn: (p: Product) => adminApi.products.approve(p.id), onSuccess: (p) => { message.success(`${p.name} is live`); refresh(); }, onError });
@@ -89,28 +97,38 @@ export default function Products() {
   const confirmArchive = (p: Product) => Modal.confirm({ title: `Archive ${p.name}?`, content: "It is removed from the shop. Past orders are not affected.", okText: "Archive", okButtonProps: { danger: true }, onOk: () => archive.mutateAsync(p) });
 
   const s = stats.data;
+  const chooseDepartment = (value: string) => {
+    params.delete("stock");
+    setParam("department", value);
+    setCategoryId(undefined);
+    setFlag(undefined);
+    if (sort.startsWith("price")) setSort("updated");
+    setPage(1);
+    setSelected([]);
+  };
   const pickTab = (key: TabKey) => { setParam("status", key); setSort(key === "pending_review" ? "waiting" : "updated"); setPage(1); setSelected([]); };
-  const pickStock = (value: "out" | "low") => { const on = stock !== value; setParam("stock", on ? value : null); if (on) setParam("status", "active"); setPage(1); };
+  const pickStock = (value: "out" | "low") => { const on = stock !== value; if (serviceView) chooseDepartment("products"); setParam("stock", on ? value : null); if (on) setParam("status", "active"); setPage(1); };
 
   const columns = [
     {
-      title: "Product", render: (_: unknown, p: Product) => (
+      title: "Listing", render: (_: unknown, p: Product) => (
         <div className="person-cell"><Avatar shape="square" size={44} src={p.images[0]?.url} icon={<FiBox />} />
-          <span><strong>{p.name}</strong><small>{[p.category?.name, p.brand].filter(Boolean).join(" · ") || `${p.variants.length} variant${p.variants.length === 1 ? "" : "s"}`}</small></span>
+          <span><strong>{p.name}</strong><small>{[departmentName(p.specs?.market_department), p.category?.name, p.brand].filter((x,i,a) => a.indexOf(x) === i).filter(Boolean).join(" · ") || `${p.variants.length} variant${p.variants.length === 1 ? "" : "s"}`}</small></span>
         </div>
       ),
     },
     ...(!vendor ? [{ title: "Seller", width: 150, render: (_: unknown, p: Product) => (p.vendor ? <a onClick={(e) => { e.stopPropagation(); setParam("vendor", p.vendor!.id); setParam("status", "all"); setPage(1); }}>{p.vendor.storeName}</a> : "—") }] : []),
-    { title: "Price", width: 110, align: "right" as const, render: (_: unknown, p: Product) => <span><strong>{money(p.minPrice)}</strong>{maxDiscount(p) > 0 && <><br /><small className="modal-copy">up to {maxDiscount(p)}% off</small></>}</span> },
+    { title: "Price", width: 110, align: "right" as const, render: (_: unknown, p: Product) => isService(p.specs?.market_department) ? "By quote" : <span><strong>{money(p.minPrice)}</strong>{maxDiscount(p) > 0 && <><br /><small className="modal-copy">up to {maxDiscount(p)}% off</small></>}</span> },
     {
-      title: "Stock", width: 115, render: (_: unknown, p: Product) => {
+      title: serviceView ? "Area served" : "Stock / area", width: 140, render: (_: unknown, p: Product) => {
+        if (isService(p.specs?.market_department)) return p.specs?.service_area;
         const state = stockState(p); const units = stockOf(p);
         return state === "out" ? <Tag color="red">Out of stock</Tag> : <span>{units} units{state === "low" && <><br /><Tag color="orange">Running low</Tag></>}</span>;
       },
     },
-    { title: "Sold", width: 70, dataIndex: "soldCount" },
+    { title: "Sold", width: 70, render: (_: unknown, p: Product) => isService(p.specs?.market_department) ? "—" : p.soldCount },
     { title: "Rating", width: 95, render: (_: unknown, p: Product) => (p.ratingCount ? <span>{Number(p.ratingAvg).toFixed(1)} ★<br /><small className="modal-copy">{p.ratingCount} review{p.ratingCount === 1 ? "" : "s"}</small></span> : <span className="modal-copy">—</span>) },
-    ...(!vendor && status === "active" ? [{ title: "Placement", width: 130, render: (_: unknown, p: Product) => <Space size={2} wrap>{FLAGS.filter(([k]) => p[k]).map(([k, label]) => <Tag key={k} color="blue">{label}</Tag>)}</Space> }] : []),
+    ...(!vendor && !serviceView && status === "active" ? [{ title: "Placement", width: 130, render: (_: unknown, p: Product) => <Space size={2} wrap>{FLAGS.filter(([k]) => p[k]).map(([k, label]) => <Tag key={k} color="blue">{label}</Tag>)}</Space> }] : []),
     { title: status === "pending_review" ? "Waiting" : "Changed", width: 110, render: (_: unknown, p: Product) => (status === "pending_review" ? waitingFor(p.updatedAt) : dateLabel(p.updatedAt)) },
     { title: "Status", width: 135, render: (_: unknown, p: Product) => (p.status === "rejected" && p.rejectionReason ? <Tooltip title={p.rejectionReason}><span><StatusTag value={p.status} /></span></Tooltip> : <StatusTag value={p.status} />) },
     {
@@ -120,7 +138,7 @@ export default function Products() {
             { key: "view", label: "Open details", onClick: () => setParam("id", p.id) },
             ...(p.status === "active" && shopUrl(p) ? [{ key: "shop", label: "View in shop", onClick: () => window.open(shopUrl(p)!, "_blank") }] : []),
             ...(vendor ? [
-              { key: "edit", label: "Edit product", disabled: p.status === "archived", onClick: () => setEditing(p.id) },
+              { key: "edit", label: "Edit listing", disabled: p.status === "archived", onClick: () => setEditing(p.id) },
               { key: "archive", label: "Archive", danger: true, disabled: p.status === "archived", onClick: () => confirmArchive(p) },
             ] : canManage ? [
               { type: "divider" as const },
@@ -136,9 +154,11 @@ export default function Products() {
   const oldest = s?.oldestPendingAt;
   return (
     <div className="modern-page catalog-page product-page">
-      <PageHero kicker="Catalog" title={vendor ? "Your products" : "Products"} description={vendor ? "List products, keep stock up to date, and fix anything the marketplace sends back." : "Review new listings, keep the shop stocked, and choose what the storefront features."}>
+      <PageHero kicker="Catalog" title={vendor ? "My listings" : "Products and services"} description={vendor ? "Manage product inventory and local services. Customers contact you in chat for quotes." : "Review new listings, keep the shop stocked, and choose what the storefront features."}>
+        {!serviceView && <Button icon={<FiShoppingBag />} onClick={() => setStudio(true)}>Fashion studio</Button>}
         <Button icon={<FiDownload />} loading={exporting} onClick={() => void exportAll()}>Export</Button>
-        {vendor && <Button type="primary" icon={<FiPlus />} onClick={() => setEditing("new")}>Add product</Button>}
+        {vendor && <Button type="primary" icon={<FiPlus />} onClick={() => { setInitialDepartment(!serviceView && departmentName(department) ? department : undefined); setEditing("new"); }}>Add product</Button>}
+        {vendor && <Button icon={<FiPlus />} onClick={() => { setInitialDepartment(isService(department) ? department : "other-service"); setEditing("new"); }}>Add service</Button>}
       </PageHero>
 
       <section className="kpi-row">
@@ -160,9 +180,16 @@ export default function Products() {
         </button>
       </section>
 
+      <section className="panel department-picker" aria-label="Listing departments">
+        {[{ value: "products", label: "Products", items: products }, { value: "services", label: "Services", items: services }].map(group =>
+          <div key={group.value}>
+            {[group, ...group.items].map(item => <button type="button" key={item.value} aria-pressed={department === item.value} onClick={() => chooseDepartment(item.value === department ? "" : item.value)}>{item.label}</button>)}
+          </div>)}
+        {department && <Button size="small" onClick={() => chooseDepartment("")}>Show all listings</Button>}
+      </section>
       <section className="status-tabs six" role="tablist">
         {TABS.map((t) => {
-          const n = s ? (t.key === "all" ? s.byStatus.total : s.byStatus[t.key]) : undefined;
+          const n = s && !department ? (t.key === "all" ? s.byStatus.total : s.byStatus[t.key]) : undefined;
           const needsWork = (vendor ? t.key === "rejected" : t.key === "pending_review") && n;
           return (
             <button key={t.key} type="button" role="tab" aria-selected={status === t.key} className={`status-tab ${status === t.key ? "active" : ""} ${needsWork ? "attention" : ""}`} onClick={() => pickTab(t.key)}>
@@ -174,23 +201,28 @@ export default function Products() {
 
       <article className="panel directory-panel catalog-directory product-directory">
         <div className="table-toolbar wrap">
-          <Input prefix={<FiSearch />} placeholder="Search product or brand…" style={{ flexBasis: 200 }} value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} allowClear />
+          <Input prefix={<FiSearch />} placeholder="Search listings…" style={{ flexBasis: 200 }} value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} allowClear />
           <TreeSelect allowClear showSearch treeNodeFilterProp="title" treeDefaultExpandAll placeholder="All categories" value={categoryId} onChange={(v) => { setCategoryId(v); setPage(1); }} treeData={categories.data} loading={categories.isLoading} style={{ minWidth: 170 }} popupMatchSelectWidth={260} />
           {!vendor && <VendorPicker status="" allowClear placeholder="All sellers" style={{ minWidth: 180 }} value={vendorFilter} onChange={(id) => { setParam("vendor", id); setPage(1); }} />}
-          <Select allowClear placeholder="Any stock" value={stock ?? undefined} onChange={(v) => { setParam("stock", v); setPage(1); }} style={{ minWidth: 130 }} options={[{ value: "out", label: "Out of stock" }, { value: "low", label: "Running low" }]} />
-          {!vendor && <Select allowClear placeholder="Any placement" value={flag} onChange={(v) => { setFlag(v); setPage(1); }} style={{ minWidth: 140 }} options={[{ value: "featured", label: "Featured" }, { value: "new_arrival", label: "New arrival" }, { value: "popular", label: "Top selling" }, { value: "best_deal", label: "Best deal" }]} />}
-          <Select value={sort} onChange={(v) => { setSort(v); setPage(1); }} options={SORTS} style={{ minWidth: 165 }} aria-label="Sort" />
-          {canManage && selected.length > 0 && <Button type="primary" icon={<FiCheck />} loading={bulkApprove.isPending} onClick={() => Modal.confirm({ title: `Publish ${selected.length} product${selected.length === 1 ? "" : "s"}?`, content: "They go live in the shop straight away.", okText: "Approve & publish", onOk: () => bulkApprove.mutateAsync(selected) })}>Approve {selected.length} selected</Button>}
+          {!serviceView && <Select allowClear placeholder="Any stock" value={stock ?? undefined} onChange={(v) => { setParam("stock", v); setPage(1); }} style={{ minWidth: 130 }} options={[{ value: "out", label: "Out of stock" }, { value: "low", label: "Running low" }]} />}
+          {!vendor && !serviceView && <Select allowClear placeholder="Any placement" value={flag} onChange={(v) => { setFlag(v); setPage(1); }} style={{ minWidth: 140 }} options={[{ value: "featured", label: "Featured" }, { value: "new_arrival", label: "New arrival" }, { value: "popular", label: "Top selling" }, { value: "best_deal", label: "Best deal" }]} />}
+          <Select value={sort} onChange={(v) => { setSort(v); setPage(1); }} options={serviceView ? SORTS.filter(s => !s.value.startsWith("price")) : SORTS} style={{ minWidth: 165 }} aria-label="Sort" />
+          {canManage && selected.length > 0 && <Button type="primary" icon={<FiCheck />} loading={bulkApprove.isPending} onClick={() => Modal.confirm({ title: `Publish ${selected.length} listing${selected.length === 1 ? "" : "s"}?`, content: "They go live in the shop straight away.", okText: "Approve & publish", onOk: () => bulkApprove.mutateAsync(selected) })}>Approve {selected.length} selected</Button>}
         </div>
-        <QueryView query={query} label="products">
+        <QueryView query={query} label="listings">
           <Table rowKey="id" rowClassName="clickable-row" columns={columns} dataSource={query.data?.items} loading={query.isFetching} scroll={{ x: vendor ? 900 : 1060 }}
             rowSelection={canManage && status === "pending_review" ? { selectedRowKeys: selected, onChange: (keys) => setSelected(keys as string[]) } : undefined}
             onRow={(p) => ({ onClick: () => setParam("id", p.id) })}
-            locale={{ emptyText: status === "pending_review" && !vendor ? "Nothing waiting for review — nice work." : vendor && status === "all" && !term ? "No products yet. Add your first one." : "No products match these filters" }}
-            pagination={{ current: page, pageSize: 10, total: query.data?.total, showSizeChanger: false, onChange: setPage, showTotal: (t) => `${t} products` }} />
+            locale={{ emptyText: status === "pending_review" && !vendor ? "Nothing waiting for review — nice work." : vendor && status === "all" && !term ? "No listings here yet. Add a product or service." : "No listings match these filters" }}
+            pagination={{ current: page, pageSize: 10, total: query.data?.total, showSizeChanger: false, onChange: setPage, showTotal: (t) => `${t} listings` }} />
         </QueryView>
       </article>
 
+      {studio && <Studio vendor={vendor} close={() => setStudio(false)} edit={choice => {
+        setStudio(false);
+        setAssignment(choice);
+        setEditing(choice.id);
+      }} />}
       <ProductDrawer productId={open} initial={query.data?.items.find((p) => p.id === open)} onClose={() => setParam("id", null)}
         actions={{ onApprove: (p) => approve.mutate(p), approving: approve.isPending, onReject: setRejecting, onEdit: (id) => { setParam("id", null); setEditing(id); }, onArchive: confirmArchive }} />
 
@@ -201,7 +233,7 @@ export default function Products() {
         <Input.TextArea rows={4} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="What needs to change?" maxLength={500} showCount />
       </Modal>
 
-      {vendor && <ProductEditor productId={editing} onClose={() => { setEditing(null); setParam("new", null); }} onSaved={() => { setEditing(null); setParam("new", null); refresh(); }} />}
+      {vendor && <ProductEditor initialDepartment={initialDepartment} productId={editing} assignment={assignment} onClose={() => { setEditing(null); setAssignment(undefined); setParam("new", null); }} onSaved={() => { setEditing(null); setAssignment(undefined); setParam("new", null); refresh(); }} />}
     </div>
   );
 }

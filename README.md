@@ -76,3 +76,27 @@ follow the antd names, so antd docs remain a fair guide, but only the props list
 - Date pickers are native browser inputs that still return dayjs values.
 - Colours come from CSS variables: `--ui-accent` is set per portal in `config/portals.ts`.
 - The storefront has a copy in `frontend/src/ui` (without `DatePicker`/`QRCode`). Change both copies together.
+
+## Fashion studio
+
+See [Fashion Studio development architecture](FASHION_STUDIO.md) for the seller workflow, catalog format, existing storefront viewer and planned garment processing services.
+
+## Products and local services
+
+Deploy the matching catalog API, storefront and admin builds together. Department filters use the existing listing specs. No database migration or automatic category creation is required.
+
+1. In **Categories**, create any missing categories using the suggested names. Use categories without required variant attributes for services.
+2. In **My listings**, choose a department and **Add product** or **Add service**. Providers enter coverage, availability and work samples. Vendors can request a missing category and save a draft.
+3. In **Listing approvals**, filter by department, review the listing and publish it. The storefront shows approved listings from approved stores.
+
+Products use the existing cart. Service enquiries use signed-in seller chat. Scheduling and pricing are agreed directly with the provider. A service has one internal zero-price, zero-stock variant for catalog compatibility. It cannot be purchased or converted to a product. Existing products remain buyable and can be assigned a department when edited.
+
+Use `/explore?department=products`, `/explore?department=services` or a department key such as `painting`. Keep the keys in `src/config/departments.ts`, the storefront's `src/lib/departments.ts` and the API's catalog department filters in sync.
+
+## Recently viewed listings and product deal email
+
+Deploy the backend migration `1791960000000-ViewedDealAlerts` with the normal backend migration command (`bun run migration:run` in the backend project) before running the updated API. Configure the existing `WEB_APP_URL`, `RESEND_API_KEY` and `MAIL_FROM_ADDRESS` settings. The scheduled worker skips delivery when mail is disabled.
+
+Signed-in shoppers can manage **Product deal alerts** at `/more/latest-visited`. Email is off by default and requires a verified address. Turning alerts off on that page leaves newsletter preferences unchanged. The unsubscribe link in a marketing email stops both newsletters and deal alerts. Order messages are separate.
+
+Every five minutes, the worker checks up to 50 eligible recipients against their latest 50 views within 90 days. It considers available products from approved sellers, current Best Deals, discounted variants, live flash sales and public coupons for that seller. A shopper gets at most one alert per 24 hours. The same product and price or coupon is suppressed for 90 days. Removing an item from history excludes it from future matching. Service views appear in history, but quote-only listings are excluded from product promotions.

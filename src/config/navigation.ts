@@ -39,7 +39,7 @@ export const NAVIGATION: NavSection[] = [
       { label: "Brands", path: "/catalog/brands", icon: FiAward, roles: OPS, perm: ["products.view", "categories.manage"], description: "Master brand list and brand authorizations", keywords: "brand logo authorised dealer" },
       { label: "Product attributes", path: "/catalog/attributes", icon: FiSliders, roles: OPS, perm: ["products.view", "categories.manage"], description: "Details each category needs (size, colour, warranty…)", keywords: "specification size colour warranty field" },
       { label: "Catalog requests", path: "/catalog/requests", icon: FiInbox, roles: OPS, perm: ["products.view", "categories.manage"], description: "Seller requests for categories, subcategories and brands", keywords: "request new category brand approval" },
-      { label: "Product approvals", path: "/product/all_product", icon: FiBox, roles: OPS, perm: ["products.view"], badge: "productsPending", description: "Review listings and curate featured collections", keywords: "items approve reject products" },
+      { label: "Listing approvals", path: "/product/all_product", icon: FiBox, roles: OPS, perm: ["products.view"], badge: "productsPending", description: "Review listings and curate featured collections", keywords: "items approve reject products services" },
       { label: "Approval history", path: "/catalog/history", icon: FiClock, roles: OPS, perm: ["products.view", "categories.manage"], description: "Who approved, rejected or changed each catalog request", keywords: "audit log catalog" },
     ],
   },
@@ -92,7 +92,7 @@ export const NAVIGATION: NavSection[] = [
   {
     title: "My store",
     items: [
-      { label: "My products", path: "/product/all_product", icon: FiBox, roles: ["vendor"], perm: ["store.products"], badge: "productsRejected", description: "Listings, variants, prices and stock", keywords: "items add" },
+      { label: "My listings", path: "/product/all_product", icon: FiBox, roles: ["vendor"], perm: ["store.products"], badge: "productsRejected", description: "Products, stock and local services", keywords: "items add services products" },
       { label: "Catalog requests", path: "/catalog/my-requests", icon: FiInbox, roles: ["vendor"], perm: ["store.products"], description: "Ask for a new category, subcategory or brand", keywords: "request category brand missing" },
       { label: "Inventory", path: "/inventory", icon: FiLayers, roles: ["vendor"], perm: ["store.products"], description: "Stock levels, what's running out and every stock change", keywords: "stock low adjust" },
       { label: "My orders", path: "/orders", icon: FiBarChart2, roles: ["vendor"], perm: ["store.orders"], badge: "ordersToFulfil", description: "Confirm, pack and ship your orders", keywords: "fulfil ship courier" },

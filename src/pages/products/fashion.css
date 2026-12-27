@@ -1,0 +1,13 @@
+.fashion-panel { display: grid; gap: 12px; min-width: 0; border: 1px solid var(--ui-border); background: var(--ui-bg-subtle); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+.fashion-panel header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.fashion-panel p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ui-text-2); overflow-wrap: anywhere; }
+.fashion-fields, .fashion-photos { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr)); }
+.fashion-photos { grid-template-columns: repeat(auto-fill, minmax(min(120px, 100%), 1fr)); }
+.fashion-photos:empty { display: none; }
+.fashion-photos img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: 8px; background: var(--ui-bg); margin-bottom: 6px; }
+.fashion-panel label { display: grid; align-content: start; gap: 5px; font-size: 13px; min-width: 0; }
+.fashion-panel select { width: 100%; color: var(--ui-text); background: var(--ui-bg); font: inherit; padding: 8px; border: 1px solid var(--ui-border); border-radius: 8px; }
+.fashion-panel fieldset { min-width: 0; padding: 12px; border: 1px solid var(--ui-border); border-radius: 8px; }
+.fashion-photos img[draggable=true] { cursor: grab; }
+.fashion-targets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.fashion-targets .studio-view { background: var(--ui-bg); border: 1px dashed var(--ui-border-strong); padding: 14px; text-align: center; font-size: 13px; }

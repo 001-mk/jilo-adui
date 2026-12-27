@@ -1,9 +1,13 @@
-import { useEffect } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
+import { adminApi, vendorApi, type Category } from "../../api/admin";
+import { departments } from "../../config/departments";
+import { useCan } from "../../components/roles";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Form, Input, Select, Space, Switch, Tooltip, message } from "../../ui";
 import { FiArrowDown, FiArrowUp, FiPlus, FiRotateCcw, FiTrash2 } from "react-icons/fi";
 import { getAuthError } from "../../api/auth";
-import { siteApi, type CollectionPage, type CollectionTheme, type CollectionsSettings, type FooterSettings, type NavIcon, type NavigationSettings } from "../../api/operations";
+import { siteApi, type CategoryPage, type CollectionPage, type CollectionTheme, type CollectionsSettings, type FooterSettings, type NavIcon, type NavigationSettings } from "../../api/operations";
 import { ImageInput } from "../../components/ui";
 
 /** A site path or an https link (matches the API). */
@@ -154,7 +158,7 @@ function ThemePicker({ value, onChange }: { value?: CollectionTheme; onChange?: 
   </div>;
 }
 
-function CollectionFields({ name, label, defaults }: { name: keyof CollectionsSettings; label: string; defaults: { title: string; subtitle: string } }) {
+function CollectionFields({ name, label, defaults }: { name: "newArrivals" | "bestSellers"; label: string; defaults: { title: string; subtitle: string } }) {
   const theme = Form.useWatch([name, "theme"]) as CollectionTheme | undefined;
   const title = Form.useWatch([name, "title"]) as string | undefined;
   const subtitle = Form.useWatch([name, "subtitle"]) as string | undefined;
@@ -173,19 +177,90 @@ function CollectionFields({ name, label, defaults }: { name: keyof CollectionsSe
   </div>;
 }
 
-/** Look of the New arrivals and Best sellers pages. */
+type CategoryBranch = Pick<Category, "id" | "name"> & { children?: CategoryBranch[] };
+
+function treeOptions(nodes: CategoryBranch[], prefix = ""): { value: string; label: string }[] {
+  return nodes.flatMap(node => [
+    { value: node.id, label: prefix + node.name },
+    ...treeOptions(node.children ?? [], prefix + node.name + " / "),
+  ]);
+}
+
+function CategoryThemes({ value = [], onChange, uploading, onBusy }: {
+  value?: CategoryPage[];
+  onChange?: (pages: CategoryPage[]) => void;
+  uploading: boolean;
+  onBusy: (busy: boolean) => void;
+}) {
+  const [params] = useSearchParams();
+  const [key, setKey] = useState(params.get("category") || "directory");
+  const canList = useCan("products.view");
+  const categories = useQuery({
+    queryKey: ["theme-categories", canList],
+    queryFn: async () => {
+      if (!canList) return treeOptions(await vendorApi.categories());
+      const all = await adminApi.categories.list();
+      const byId = new Map(all.map(c => [c.id, c.name]));
+      return all.map(c => ({ value: c.id, label: c.parentId ? `${byId.get(c.parentId) ?? "Category"} / ${c.name}` : c.name }));
+    },
+  });
+  const options = [
+    { value: "directory", label: "Categories" },
+    ...(categories.data ?? []),
+    ...[{ value: "products", label: "All products" }, { value: "services", label: "Local services" }, ...departments]
+      .map(d => ({ value: "department:" + d.value, label: "Department / " + d.label })),
+  ];
+  const selected = options.find(o => o.value === key);
+  const page = value.find(p => p.key === key);
+  const change = (patch?: Partial<CategoryPage>) => {
+    const rest = value.filter(p => p.key !== key);
+    onChange?.(patch ? [...rest, { theme: "ocean", ...page, ...patch, key }] : rest);
+  };
+  const title = selected?.label.split(" / ").pop();
+  const subtitle = key === "directory" ? "Browse everything our sellers offer" : "";
+  return <section className="footer-column-card">
+    <h3>Category page themes</h3>
+    <p>Choose a page, then pick a theme to customize its header. Save pages to publish all changes.</p>
+    <Select disabled={uploading} aria-label="Category page" style={{ width: "100%" }} showSearch optionFilterProp="label" value={key} onChange={setKey}
+      options={options.map(o => ({ ...o, label: o.label + (value.some(p => p.key === o.value) ? " · Customized" : "") }))} />
+    {categories.isError && <Alert type="error" message="Could not load categories" action={<Button onClick={() => categories.refetch()}>Retry</Button>} />}
+    {selected ? <>
+      <div style={{ background: page ? "linear-gradient(90deg,#0005,#0001)," + THEMES[page.theme].css : "#1e293b", color: "white", borderRadius: 14, padding: 24, margin: "18px 0", display: "flex", alignItems: "center", gap: 16 }}>
+        <div style={{ flex: 1, overflowWrap: "anywhere" }}>
+          <strong style={{ display: "block", fontSize: 24 }}>{page?.title?.trim() || title}</strong>
+          {page?.subtitle?.trim() || subtitle}
+        </div>
+        {page?.imageUrl && <img alt="" src={page.imageUrl} style={{ width: "32%", height: 104, borderRadius: 10, objectFit: "cover" }} />}
+      </div>
+      <fieldset disabled={uploading} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      <ThemePicker value={page?.theme} onChange={theme => change({ theme })} />
+      {page ? <div key={key} style={{ marginTop: 16 }}>
+        <div className="form-grid">
+          <Form.Item label="Page title"><Input value={page.title ?? ""} maxLength={60} placeholder={title} onChange={e => change({ title: e.target.value })} /></Form.Item>
+          <Form.Item label="Subtitle"><Input value={page.subtitle ?? ""} maxLength={160} placeholder={subtitle || "Optional"} onChange={e => change({ subtitle: e.target.value })} /></Form.Item>
+        </div>
+        <Form.Item label="Header image (optional)" extra="Shown on wide screens."><ImageInput folder="banners" onBusy={onBusy} value={page.imageUrl} onChange={url => change({ imageUrl: typeof url === "string" ? url : undefined })} /></Form.Item>
+        <Button icon={<FiRotateCcw />} onClick={() => change()}>Restore default header</Button>
+      </div> : <p>Using the default header.</p>}
+      </fieldset>
+    </> : <p>{categories.isLoading ? "Loading categories…" : "Select an available category."}</p>}
+  </section>;
+}
+
 export function CollectionsEditor({ value }: { value: CollectionsSettings }) {
   const [form] = Form.useForm<CollectionsSettings>();
   const save = useSave(siteApi.saveCollections);
+  const [uploading, setUploading] = useState(false);
   useEffect(() => { form.setFieldsValue(value); }, [value, form]);
   const clean = (p: CollectionPage): CollectionPage => ({ theme: p.theme, spotlight: Boolean(p.spotlight), ...(p.title?.trim() ? { title: p.title.trim() } : {}), ...(p.subtitle?.trim() ? { subtitle: p.subtitle.trim() } : {}), ...(p.imageUrl ? { imageUrl: p.imageUrl } : {}) });
   return <article className="panel" style={{ padding: 20 }}>
-    <Form form={form} layout="vertical" requiredMark={false} onFinish={(v) => save.mutate({ newArrivals: clean(v.newArrivals), bestSellers: clean(v.bestSellers) })}>
+    <Form form={form} layout="vertical" requiredMark={false} onFinish={(v) => !uploading && save.mutate({ categoryPages: v.categoryPages ?? [], newArrivals: clean(v.newArrivals), bestSellers: clean(v.bestSellers) })}>
+      <Form.Item name="categoryPages"><CategoryThemes uploading={uploading} onBusy={setUploading} /></Form.Item>
       <div className="form-grid">
         <CollectionFields name="newArrivals" label="New arrivals page (/more/newarivals)" defaults={{ title: "New arrivals", subtitle: "Fresh from our sellers this week" }} />
         <CollectionFields name="bestSellers" label="Best sellers page (/more/topselling)" defaults={{ title: "Best sellers", subtitle: "What shoppers are buying most" }} />
       </div>
-      <Button type="primary" htmlType="submit" loading={save.isPending}>Save pages</Button>
+      <Button type="primary" htmlType="submit" disabled={uploading} loading={save.isPending}>Save pages</Button>
     </Form>
   </article>;
 }
